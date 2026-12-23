@@ -1,0 +1,384 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Night Post · Teruns</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0e151d;color:#fff6df;font:15px system-ui,sans-serif;display:grid;place-items:center;min-height:100svh;padding:18px 12px}
+main{width:min(100%,min(720px,78svh));min-width:0}header,.bar,footer{display:flex;align-items:center;gap:9px;flex-wrap:wrap}header,footer{justify-content:space-between}
+h1{font:normal clamp(26px,5vw,39px) Georgia;margin:0 0 12px}small{font-weight:600;font-size:11px;letter-spacing:.17em;color:#ffd393}
+canvas{width:100%;display:block;border-radius:10px;background:#172132;box-shadow:0 14px 50px #0004;touch-action:manipulation}
+button{font:600 14px system-ui;min-height:44px;color:inherit;background:#23313f;padding:0 13px;border-radius:8px;border:1px solid #ffffff21;cursor:pointer}button:hover,button:focus-visible{border-color:#ffda85}
+#play,button[aria-pressed=true]{background:#ffda94;color:#1d2430}input{accent-color:#ffda94;min-height:40px;min-width:58px;flex:1;cursor:pointer}
+.bar{margin:10px 0}.bar>*{flex-grow:1}.bar input{flex-grow:10}output{font:13px monospace;flex-grow:0}footer,p{font-size:13px;color:#b9c8d6;line-height:1.45}a{color:#ffda94}
+</style>
+<main><header><h1>Night Post</h1><small>TERUNS &nbsp; / &nbsp; 09 &nbsp; / &nbsp; OWL EXPRESS</small></header>
+<canvas width="960" height="960" aria-label="A brass and enamel owl turns to reveal a sealed letter on its back." id="art"></canvas>
+<div class="bar"><button id="play">Pause</button><input type="range" min="0" max="239" value="0" aria-label="Frame" id="seek"><output id="clock"></output><button id="sound" aria-pressed="false">Sound</button></div>
+<div class="bar"><button id="dusk">Face</button><button id="midnight">Back</button><button id="png">Save PNG</button></div>
+<div class="bar"><button id="ref1">518 PNG</button><button id="ref2">PLY cloud</button><button id="ref3">Cutout</button></div>
+<div class="bar"><label for="yaw">Orbit</label><input id="yaw" type="range" min="-180" max="180" value="0"><output id="deg">0°</output></div>
+<p>Pause to orbit. Save the front portrait, colored point cloud or current cutout.</p><footer>Original Canvas study · Offline<a href="https://teruns.com/before-after-studio?utm_source=github&utm_medium=nightpost&utm_campaign=before-after-studio&utm_content=before-after-studio" target="_blank" rel="noopener noreferrer">Pair two stills ↗</a></footer></main>
+<script>
+'use strict'
+const $=id=>document.getElementById(id),canvas=$('art'),W=canvas.width,H=canvas.height,last=239
+let c=canvas.getContext('2d'),seed=21
+const {sin,cos,PI,abs,min,max,pow,exp,sqrt,round}=Math,T=PI*2
+function rand(){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296}
+function clamp(x){return min(1,max(0,x))}
+function ease(x){x=clamp(x);return x*x*(3-2*x)}
+function stops(g,arr){arr.forEach((col,i)=>g.addColorStop(i/(arr.length-1),col));return g}
+function grad(y0,y1,...cols){return stops(c.createLinearGradient(0,y0,0,y1),cols)}
+function rad(x,y,r,...cols){return stops(c.createRadialGradient(x,y,0,x,y,r),cols)}
+function box(x,y,w,h,f){c.fillStyle=f;c.fillRect(x,y,w,h)}
+function oval(x,y,w,h,f,angle=0){c.beginPath();c.ellipse(x,y,w,h,angle,0,T);c.fillStyle=f;c.fill()}
+function dot(x,y,r,f){oval(x,y,r,r,f)}
+function glow(x,y,r,col){box(x-r,y-r,2*r,2*r,rad(x,y,r,col,col.slice(0,7)+'00'))}
+function shape(d,f,l,w=1){const p=new Path2D(d);if(f){c.fillStyle=f;c.fill(p)}if(l){c.lineWidth=w;c.strokeStyle=l;c.stroke(p)}}
+function line(x,y,X,Y,col,w=1){c.beginPath();c.moveTo(x,y);c.lineTo(X,Y);c.lineWidth=w;c.strokeStyle=col;c.stroke()}
+function at(x,y,r=0,s=1,sy=s){c.save();c.translate(x,y);c.rotate(r);c.scale(s,sy)}
+function pop(){c.restore()}
+function star(x,y,r,col){at(x,y,0,r);shape('M0 -1Q.08 -.08 .78 0Q.08 .08 0 1Q-.08 .08 -.78 0Q-.08 -.08 0 -1',col);pop()}
+function buffer(draw){const a=document.createElement('canvas');a.width=W;a.height=H;let ctx=c;c=a.getContext('2d');c.lineCap=c.lineJoin='round';draw();c=ctx;return a}
+const grain=buffer(()=>{let p=c.createImageData(W,H);for(let i=0;i<p.data.length;i+=4){p.data[i]=p.data[i+1]=p.data[i+2]=rand()<.5?15:255;p.data[i+3]=rand()*19}c.putImageData(p,0,0)})
+function finish(){c.drawImage(grain,0,0);box(0,0,W,H,rad(W/2,H*.46,Math.hypot(W,H)*.55,'#00142b00','#00142b00','#080c2966'))}
+c.lineCap=c.lineJoin='round'
+let frame=0,running=false,audio=null,voice=null,base=0
+function save(blob,name){let a=document.createElement('a');a.download=name;a.href=URL.createObjectURL(blob);a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
+
+// A tiny orthographic renderer. Each piece is a solid ellipsoid in object space.
+// X points right, Y up. The eyes face +Z. All dimensions are in scene units.
+const brass=0xef9a38,sun=0xffce69,mid=0x184765,dark=0x0d223c,ink=0x091328,
+ ivory=0xffedbc,sea=0x20a9ad,red=0xb72e32,copper=0xac5425
+const parts=[]
+function bead(x,y,z,a,b,d,rgb,tilt=0,material=0){
+ parts.push({x,y,z,a,b,d,rgb,tilt,material})
+}
+function bar(x,y,X,Y,z,w,color){
+ bead((x+X)/2,(y+Y)/2,z,w,Math.hypot(X-x,Y-y)/2+w/2,w,color,Math.atan2(x-X,Y-y))
+}
+function crown(x,y,z,r,width,n,color){
+ for(let j=0;j<n;j++){
+ let a=T*j/n
+ bead(x+r*sin(a),y+r*cos(a),z,width,1.15*width,width,color,-a)
+ }
+}
+bead(0,-42,0,212,229,154,mid)
+bead(0,-86,42,173,167,132,brass)
+bead(0,-86,48,168,160,132,ivory)
+for(let s of [-1,1]){
+ // Wrapped wings: a raised brass rim around each enamel scale.
+ bead(190*s,-45,-8,60,177,112,dark,.04*s)
+ for(let row=0;row<5;row++)for(let k=-2;k<3;k++){
+ let y=-144+row*52-abs(k)*7,z=k*36,x=191+45*sqrt(max(0,1-(k/3)**2-((y+46)/175)**2))
+ bead(x*s,y,z,26,67,30,brass,-.126*s)
+ bead((x+4)*s,y+5,z,25,61,27,(row+k)%2?mid:sea,-.126*s)
+ bead((x+24)*s,y-14,z,6,21,8,sun,-.126*s)
+ }
+ for(let j=-1;j<=1;j++){
+ let x=s*83+27*j
+ bead(x,-273,46,19,32,51,brass,.11*j)
+ bead(x,-287,78,15,17,29,sun)
+ }
+ bead(s*74,-240,4,34,44,37,copper)
+}
+// Feather inlays down the breast.
+for(let row=0;row<4;row++){
+ for(let k=-2;k<=2;k++){
+ let y=-181+row*47+abs(k)*11,x=50*k,z=49+132*sqrt(max(0,1-(x/168)**2-((y+86)/160)**2))
+ bead(x,y,z,29,40,11,brass,.12*k)
+ bead(x,y+4,z+3,25,38,11,k%2?ivory:0xffd488,.12*k)
+ bead(x,y-10,z+14,6,11,3,copper)
+ }
+}
+// A ruby brooch, winding key and a scarf.
+bead(0,53,0,224,56,178,copper)
+bead(0,60,2,226,49,181,red)
+bead(0,37,8,220,22,179,0xf0502a)
+bead(0,26,184,47,47,16,brass)
+bead(0,26,195,39,39,12,dark)
+crown(0,26,204,31,3.6,16,sun)
+bead(0,26,207,23,23,11,sea)
+bar(-10,26,1,40,218,2,ivory);bar(1,40,12,18,218,2,ivory)
+// Head, ear tufts and paired optical instruments.
+bead(0,192,0,238,166,174,dark)
+bead(0,182,35,224,149,154,brass)
+bead(0,185,42,220,145,151,mid)
+for(let s of [-1,1]){
+ for(let j=0;j<3;j++){
+ let x=s*(167+j*17),y=290-j*13
+ bead(x,y,0,35,108-j*9,51,brass,-.55*s)
+ bead(x,y,7,30,102-j*9,49,sea,-.55*s)
+ }
+ let x=s*107,y=187
+ bead(x,y,116,120,119,67,copper)
+ bead(x,y,143,118,117,54,sun)
+ bead(x,y,157,111,111,50,dark)
+ crown(x,y,184,101,4.5,26,ivory)
+ bead(x,y,173,95,95,43,brass)
+ bead(x,y,182,86,86,41,ivory)
+ bead(x,y,196,77,77,35,0xe47d20)
+ for(let j=0;j<36;j++){
+ let a=T*j/36
+ bead(x+64*sin(a),y+64*cos(a),218,3.4,12,4,j%2?sun:copper,-a)
+ }
+ bead(x-5*s,y,222,55,55,24,ink,0,1)
+ bead(x-23,y+20,244,13,13,5,0xfff6dc,0,2)
+ bead(x+12,y+7,246,5,5,4,0xfff8da,0,2)
+ for(let j=0;j<3;j++)bead(s*(88+j*44),300-j*3,138-j*9,11,37-j*4,18,sun,-s*.55)
+}
+bead(0,141,207,28,51,22,copper)
+bead(0,148,216,25,49,22,sun)
+bead(0,288,152,15,38,15,brass)
+// Reverse: tiny brass stars and a leather mail pouch.
+for(let j=-3;j<=3;j++){
+ let x=j*45,y=234+34*cos(j*.92),z=-174*sqrt(1-(x/238)**2-((y-192)/166)**2)
+ bead(x,y,z,4,12,6,sun);bead(x,y,z,12,4,6,sun)
+}
+for(let s of [-1,1]){
+ bead(117*s,-15,-126,18,128,19,copper,-.22*s)
+ bead(117*s,-15,-134,12,128,19,brass,-.22*s)
+}
+bead(0,-86,-125,170,126,54,0x702c24)
+bead(0,-89,-143,164,118,60,copper)
+bead(0,-82,-177,156,91,21,0x522637)
+for(let s of [-1,1]){
+ bead(s*130,-85,-186,12,75,12,brass)
+ for(let j of [-1,1])bead(s*130,-82+j*54,-196,7,7,6,sun)
+}
+// Seven enamel stars sit above a winding gear on the back of the head.
+bead(0,157,-164,63,63,12,copper)
+bead(0,157,-174,59,59,13,brass)
+bead(0,157,-186,51,51,7,ink)
+for(let j=0;j<12;j++){
+ let a=j*T/12
+ bead(38*sin(a),157+38*cos(a),-194,6,10,4,sun,-a)
+}
+bead(0,157,-193,36,36,6,brass);bead(0,157,-197,28,28,6,dark)
+bead(0,157,-203,13,13,5,sun)
+for(let s of [-1,1]){
+ bead(s*22,157,-206,17,13,7,sun)
+ bead(s*22,157,-211,9,6,4,ink)
+}
+// The rounded letter is intersected as a separate slab.
+for(let s of [-1,1]){
+ bar(s*122,-23,0,-99,-213,3.7,copper)
+ bar(s*119,-140,s*42,-74,-211,3,brass)
+}
+bead(0,-92,-217,32,32,8,red)
+crown(0,-92,-217,28,5,18,red)
+bead(0,-92,-225,22,22,5,0xf05339)
+bead(0,-92,-230,4,16,4,sun);bead(0,-92,-230,15,4,4,sun)
+const owl=buffer(()=>{}),ctx=owl.getContext('2d'),out=ctx.createImageData(W,H),depth=new Float32Array(W*H)
+// Keep time on slower devices. Only the playing preview may use a half-size buffer.
+const draft=document.createElement('canvas')
+draft.width=draft.height=480
+const draftCtx=draft.getContext('2d'),draftOut=draftCtx.createImageData(480,480)
+let lastAngle=NaN,lastStep=1,slow=false
+function render(angle,flat=false,step=1){
+ if(!flat&&angle===lastAngle&&step===lastStep)return
+ lastAngle=flat?NaN:angle;lastStep=step
+ const C=cos(angle),S=sin(angle),pixels=step===1?out.data:draftOut.data
+ pixels.fill(0);depth.fill(-1000)
+ function shade(id,z,rgb,nx,ny,nz,material){
+ depth[id]=z
+ let k=step===1?id*4:((id/1920|0)*480+((id%960)>>1))*4
+ if(flat||material===2){pixels[k]=rgb>>16;pixels[k+1]=rgb>>8&255;pixels[k+2]=rgb&255;pixels[k+3]=255;return}
+ let l=1/sqrt(nx*nx+ny*ny+nz*nz);nx*=l;ny*=l;nz*=l
+ let a=.38+.67*max(0,-.6*nx+.64*ny+.48*nz)+.17*nz
+ let spec=max(0,-.344*nx+.392*ny+.851*nz),edge=max(0,.88*nx+.36*ny+.305*nz)
+ spec*=spec;spec*=spec;spec*=spec;spec*=spec
+ let glint=(spec*.22+spec*spec*spec)*(material?83:158)
+ let f=1-abs(nz),g=edge*edge*edge,rim=f*f*f*46+g*g*94
+ pixels[k]=(rgb>>16)*a+glint+rim*.52
+ pixels[k+1]=(rgb>>8&255)*a+glint*.88+rim*.93+4
+ pixels[k+2]=(rgb&255)*a+glint*.69+rim*1.22+9
+ pixels[k+3]=255
+ }
+ for(let {x,y,z,a,b,d,rgb,tilt,material} of parts.slice().sort((p,q)=>(q.z-p.z)*C-(q.x-p.x)*S)){
+ let m=cos(tilt),n=sin(tilt),cx=480+x*C+z*S,cy=496-y,cz=z*C-x*S
+ let h=sqrt((a*n)**2+(b*m)**2),w=sqrt((a*m*C)**2+(b*n*C)**2+(d*S)**2)
+ let U=m*m/(a*a)+n*n/(b*b),V=m*n*(1/(a*a)-1/(b*b)),M=n*n/(a*a)+m*m/(b*b),L=1/(d*d)
+ let A=U*S*S+L*C*C,B=S*C*(L-U),D=U*C*C+L*S*S
+ for(let j=step*Math.ceil((cy-h)/step);j<=cy+h;j+=step){
+ let Y=cy-j,off=j*W
+ for(let i=step*Math.ceil((cx-w)/step);i<=cx+w;i+=step){
+ let X=i-cx,F=B*X-S*V*Y,G=D*X*X+2*V*C*X*Y+M*Y*Y-1,disc=F*F-A*G
+ if(disc<=0)continue
+ let Z=(sqrt(disc)-F)/A,id=off+i
+ if(Z+cz<=depth[id])continue
+ shade(id,Z+cz,rgb,D*X+B*Z+C*V*Y,M*Y+V*(C*X-S*Z),A*Z+F,material)
+ }
+ }
+ }
+ // Draw the front, back and narrow edges of the letter. Ink sits behind the seal.
+ for(let j=-56;j<=56;j+=step){
+ let w=116+sqrt(64-max(0,abs(j)-48)**2)
+ for(let side of [-1,1])for(let x=-w;x<=w;x+=.66){
+ let z=-199+side*10,id=round(480+C*x+S*z)+W*(578-j),v=C*z-S*x
+ if((step===1||id%2===0)&&depth[id]<v)shade(id,v,ivory,S*side,0,C*side,0)
+ }
+ for(let side of [-1,1])for(let z=-209;z<=-189;z+=.65){
+ let x=side*w,id=round(480+C*x+S*z)+W*(578-j),v=C*z-S*x
+ if((step===1||id%2===0)&&depth[id]<v)shade(id,v,brass,C*side,0,-S*side,0)
+ }
+ }
+ if(step===1)ctx.putImageData(out,0,0);else draftCtx.putImageData(draftOut,0,0)
+}
+render(0)
+const front=document.createElement('canvas')
+front.width=front.height=518
+let fc=front.getContext('2d');fc.fillStyle='#ffffff';fc.fillRect(0,0,518,518);fc.imageSmoothingQuality='high';fc.drawImage(owl,0,0,518,518)
+// Fuse visible samples from twelve views. This is XYZ and albedo, without splat parameters.
+function cloud(){
+ let points=new Map()
+ for(let j=0;j<12;j++){
+ let a=j*T/12,m=cos(a),n=sin(a)
+ render(a,true)
+ for(let y=80;y<820;y+=4)for(let x=155;x<806;x+=4){
+ let k=y*W+x,z=depth[k];if(z<-900)continue
+ let X=(x-480)*m-z*n,Y=496-y,Z=(x-480)*n+z*m
+ let key=round(X/3)*1000000+round(Y/3)*1000+round(Z/3)
+ points.set(key,[X,Y,Z,out.data[k*4],out.data[k*4+1],out.data[k*4+2]])
+ }
+ }
+ let header=['ply','format binary_little_endian 1.0','element vertex '+points.size,'property float x','property float y','property float z','property uchar red','property uchar green','property uchar blue','end_header',''].join('\n')
+ let data=new DataView(new ArrayBuffer(15*points.size)),p=0
+ for(let r of points.values()){
+ for(let j=0;j<3;j++){data.setFloat32(p,r[j],true);p+=4}
+ for(let j=3;j<6;j++)data.setUint8(p++,r[j])
+ }
+ return new Blob([header,data.buffer],{type:'application/octet-stream'})
+}
+const town=buffer(()=>{
+ seed=817
+ box(0,0,960,960,grad(0,850,'#10142e','#234574','#5185a4','#e27357'))
+ glow(738,217,265,'#96ebff88')
+ dot(738,217,120,'#fff5ce')
+ for(let k=0;k<147;k++){
+ let x=rand()*960,y=rand()*544,r=rand()*2
+ dot(x,y,r,'#fff8db');if(k%8===0)star(x,y,r*7,'#fff6cf')
+ }
+ for(let j=0;j<3;j++)for(let x=-25;x<995;x+=68+j*40){
+ let y=490+100*j+rand()*115,w=70+j*43,f=['#354568','#202345','#131d38'][j]
+ box(x,y,w,978-y,f);box(x+w*.8,y-50,18,90,f)
+ shape('M'+(x-9)+' '+y+'l'+(w*.5+9)+' -68l'+(w*.5+9)+' 68Z',f,'#b1d8ed',5)
+ for(let i=0;i<4;i++)for(let k=0;k<3;k++){
+ if(rand()>.56)continue
+ let X=x+14+k*w*.29,Y=y+23+i*44
+ glow(X+7,Y+10,31,'#fa822c88')
+ box(X,Y,12,22,'#ffba52');box(X,Y,12,6,'#fff4a7');box(X+5,Y,2,22,f);box(X,Y+8,12,2,f)
+ }
+ }
+ // The station clock and its snow-lined belfry.
+ at(114,420)
+ box(-48,-4,96,175,'#1c2b47');box(-54,-9,108,13,'#6b4b49')
+ shape('M-62 -64Q-21 -100 0 -214Q22 -100 62 -64Z','#112343','#9bcded',5)
+ line(0,-213,0,-270,'#1d2646',5);star(0,-255,22,'#ffcb6e')
+ box(-51,-66,102,67,'#121f3e')
+ for(let x of [-32,-6,20])box(x,-53,12,44,'#ffb74d')
+ dot(0,62,51,'#a46431');dot(0,62,45,'#ffe492');glow(0,62,110,'#ffe58359')
+ at(0,62)
+ for(let i=0;i<12;i++){line(0,33,0,41,'#6e4331',4);c.rotate(T/12)}
+ line(0,0,-18,-16,'#241935',4);line(0,0,17,-29,'#241935',4);dot(0,0,5,'#241935')
+ pop();pop()
+ for(let k=0;k<31;k++){
+ let x=rand()*960,y=520+rand()*288
+ dot(x,y,rand()*19,'#ffdaa64c')
+ }
+ box(0,807,960,160,grad(807,960,'#d9eafb','#819ab8','#273456'))
+ for(let k=0;k<85;k++)oval(rand()*960,808+rand()*55,rand()*99,rand()*7,'#e4f2ff83')
+ oval(480,826,252,48,'#19233d8c')
+ oval(480,807,234,51,'#0c192d')
+ box(246,788,468,21,'#111b2e')
+ oval(480,799,234,50,'#d78132');oval(480,791,234,49,'#2b2840')
+ oval(480,785,234,48,'#ffcf72');oval(480,785,223,45,'#61403b')
+ oval(480,782,202,39,'#25213a')
+ for(let j=0;j<19;j++){let a=PI*j/18;dot(480+215*cos(a),807+43*sin(a),3.4,'#ffdc88')}
+})
+const needles=buffer(()=>{
+ seed=296
+ for(let s of [-1,1]){
+ at(s>0?958:2,950,0,s,1)
+ for(let i=0;i<6;i++){
+ at(56,35,i*.25-1.37,.54+.56*rand())
+ line(0,0,0,-212,'#0c1c2b',11)
+ for(let j=0;j<41;j++){
+ let y=-j*5,h=52*rand()+24
+ for(let k of [-1,1]){
+ line(0,y,k*h,y-38,'#0c2938',7)
+ line(0,y,k*h,y-41,j%2?'#31565f':'#1b4552',2)
+ if(j%5===0)oval(k*h,y-41,11,4,'#d7e9f4',-k*.34)
+ }
+ }
+ pop()
+ }
+ for(let j=0;j<10;j++){
+ let x=-rand()*130,y=-rand()*79
+ dot(x,y,16,rad(x-5,y-9,21,'#ffa565','#b62432','#520d25'));dot(x-5,y-7,3,'#fff6d4')
+ }
+ pop()
+ }
+})
+let orbit=0
+function paint(t,preview=false){
+ let a=PI*ease((t-.95)/7.65)+orbit*PI/180
+ c.drawImage(town,0,0)
+ for(let i=0;i<111;i++){
+ let x=(i*211+30*sin(i+1.8*t)+1010+21*t)%989,y=(i*463+75*t)%996-22
+ dot(x,y,1+i%4,'#ebf5ffbb')
+ }
+ let start=performance.now(),step=preview&&slow?2:1
+ render(a,false,step)
+ if(performance.now()-start>32)slow=true
+ c.drawImage(step===1?owl:draft,0,0,W,H)
+ for(let i=0;i<20;i++){
+ let x=(i*219+70*sin(i+1.6*t)+1030+39*t)%1008-27,y=(i*371+118*t)%1020-31
+ glow(x,y,10+i%7,'#f7f7ff9d')
+ }
+ for(let [x,y]of [[112,165],[720,792],[229,808],[805,594]]){
+ star(x,y,5+12*pow(.5+.5*sin(x+3*t),4),'#fff0bc')
+ }
+ c.drawImage(needles,0,0);finish()
+ $('yaw').value=orbit;$('deg').textContent=orbit+'°'
+}
+$('yaw').oninput=()=>{orbit=+$('yaw').value;seek(frame)}
+$('ref1').onclick=()=>front.toBlob(b=>save(b,'night-post-front.png'))
+$('ref2').onclick=()=>{seek(frame);try{save(cloud(),'night-post.ply')}finally{draw(frame)}}
+$('ref3').onclick=()=>{seek(frame);owl.toBlob(b=>save(b,'night-post-view.png'))}
+
+$('dusk').onclick=()=>{orbit=0;seek(0)};$('midnight').onclick=()=>{orbit=0;seek(210)}
+function score(note){
+ let n=0,step=[.47,.392,.52][n]
+ let tune=[[76,71,79,83,88,83,79,71,74,78,81,86,83,79,78,74,76,71,79,83,76],[72,76,79,81,79,76,72,69,74,76,77,81,84,81,79,76],[83,90,87,86,83,81,76,78,83,86,87,90,95,90,87,83]][n]
+ for(let j=0;j*step<9.58;j++){
+  let k=tune[j%tune.length],x=j*step
+  note(x,k-24,.068,step*2.4,.42)
+  note(x+.095,k,.081,step*2.6,.26+.46*(j%6)/6,true)
+  if(j%4===2)note(x+step*.65,k+7,.057,step*1.6,.7,true)
+ }
+}
+function draw(n,preview=false){frame=n;paint(n/24,preview);$('seek').value=n;$('clock').textContent=(n/24).toFixed(2)+'s'}
+function stopSound(){if(voice){voice.stop();voice=null}}
+function sync(){stopSound();if(!audio||!running||$('sound').getAttribute('aria-pressed')!='true')return
+ const b=audio.createBuffer(2,Math.ceil((last+1)/24*32000),32000)
+ const l=b.getChannelData(0),r=b.getChannelData(1)
+ function note(t,f,v,d,x=.5,metal=false){
+  x=clamp(x);f=440*2**((f-69)/12)
+  let start=round(t*32000)
+  for(let i=start;i<min(l.length,start+d*32000);i++){
+   let u=(i-start)/32000,a=T*f*u
+   let y=v*min(1,160*u)*exp(-4*u/d)*min(1,(l.length-i)/3300)*(sin(a)+.24*sin((metal?2.71:2.002)*a)*exp(-4*u)+.105*sin(4.03*a))
+   l[i]+=y*sqrt(1-x);r[i]+=y*sqrt(x)
+  }
+ }
+ score(note)
+ voice=audio.createBufferSource();voice.buffer=b;voice.connect(audio.destination);voice.start(0,frame/24)
+}
+function play(on){if(!on&&lastStep===2)draw(frame);running=on;if(on&&frame===last)draw(0);sync();base=performance.now()-frame*1000/24;$('play').textContent=on?'Pause':frame===last?'Replay':'Play'}
+function seek(n){play(false);draw(n);$('play').textContent=n===last?'Replay':'Play'}
+function tick(now){if(running){let n=Math.floor((now-base)*.024);if(n>last){draw(last);play(false)}else if(n>=0&&n!==frame)draw(n,true)}requestAnimationFrame(tick)}
+$('sound').onclick=async()=>{if(!audio)audio=new AudioContext();await audio.resume();let el=$('sound');el.setAttribute('aria-pressed',el.getAttribute('aria-pressed')!=='true');sync()}
+$('play').onclick=canvas.onclick=()=>play(!running)
+$('png').onclick=()=>{seek(frame);let n=frame;canvas.toBlob(b=>save(b,'nightpost-'+n+'.png'))}
+$('seek').oninput=e=>seek(+e.target.value)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)play(false)})
+draw(0);play(!matchMedia('(prefers-reduced-motion: reduce)').matches);requestAnimationFrame(tick)
+</script></html>
